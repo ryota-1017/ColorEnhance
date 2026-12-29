@@ -56,7 +56,12 @@ class BatteryWizardActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bg)
-            setPadding(dp(16f), dp(44f), dp(16f), dp(16f))
+            setPadding(dp(16f), dp(44f), dp(16f), dp(24f))
+        }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            v.setPadding(dp(16f), bars.top + dp(12f), dp(16f), bars.bottom + dp(14f))
+            insets
         }
 
         val headerRow = LinearLayout(this).apply {

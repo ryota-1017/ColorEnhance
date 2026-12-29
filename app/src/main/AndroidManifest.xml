@@ -86,6 +86,33 @@
             </intent-filter>
         </activity>
 
+        <!-- OnePlus 13T ショートカットキー（Plus Key）の「アプリを起動」から選択可能にする任意エイリアス -->
+        <activity-alias
+            android:name=".CircleLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_search_circle"
+            android:label="かこって検索"
+            android:targetActivity=".CircleShortcutActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".GeminiLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_sparkle_gemini"
+            android:label="Gemini起動"
+            android:targetActivity=".GeminiShortcutActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Google Discover スライドイン起動リレー -->
         <activity
             android:name=".DiscoverRelayActivity"

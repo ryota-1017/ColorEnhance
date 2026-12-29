@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -23,14 +24,15 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlin.math.abs
 
 /**
- * Lightweight event-driven AccessibilityService (canRetrieveWindowContent = false):
+ * Event-driven AccessibilityService for OnePlus 13T (ColorOS 17):
  * 1) Bottom gesture bar long-press -> Circle to Search (passes upward swipe to Home / Recents)
- * 2) Power long-press Breeno (小布助手) intercept -> instant dismiss & launch Gemini
+ * 2) Power long-press Breeno (小布助手) intercept (both Activity & floating overlay window) -> instant dismiss & launch Gemini
  * 3) Optional Volume-Up double-press -> launch Gemini & restore volume
- * 4) ColorOS stock launcher left-edge right-swipe -> slide in Google Discover
+ * 4) ColorOS stock launcher left-edge right-swipe -> slide in Google Discover (paused when notification shade is expanded)
  */
 class EnhanceAccessibilityService : AccessibilityService() {
 
@@ -42,6 +44,8 @@ class EnhanceAccessibilityService : AccessibilityService() {
     private var leftEdgeParams: WindowManager.LayoutParams? = null
 
     private var currentForegroundPkg: String = ""
+    private var resolvedHomePkg: String = "com.android.launcher"
+    private var systemShadeExpanded: Boolean = false
     private var lastBreenoRedirectMs: Long = 0L
 
     // Volume-Up double press tracking
@@ -50,6 +54,7 @@ class EnhanceAccessibilityService : AccessibilityService() {
 
     private val prefsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            refreshDefaultHomePkg()
             syncOverlays()
         }
     }
@@ -64,21 +69,24 @@ class EnhanceAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         wm = getSystemService(WindowManager::class.java)
+        refreshDefaultHomePkg()
+        seedCurrentForegroundPackage()
 
         val prefFilter = IntentFilter(Prefs.ACTION_PREFS_CHANGED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(prefsReceiver, prefFilter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(prefsReceiver, prefFilter)
-        }
-
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         }
-        registerReceiver(screenReceiver, screenFilter)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(prefsReceiver, prefFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(prefsReceiver, prefFilter)
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenReceiver, screenFilter)
+        }
 
         syncOverlays()
     }
@@ -89,26 +97,92 @@ class EnhanceAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName || pkg == "com.android.systemui") return
+        val type = event?.eventType ?: return
 
-        currentForegroundPkg = pkg
-
-        // ③ Power button long-press -> Breeno (小布助手) intercept -> Gemini
-        if (Prefs.getBreenoToGemini(this) && BREENO_PACKAGES.contains(pkg)) {
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastBreenoRedirectMs > 1_400L) {
-                lastBreenoRedirectMs = now
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                handler.postDelayed({
-                    GeminiLauncher.launch(this@EnhanceAccessibilityService)
-                }, 90L)
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotEmpty() && pkg != packageName) {
+                if (Prefs.getBreenoToGemini(this) && BREENO_PACKAGES.contains(pkg)) {
+                    interceptBreenoAndLaunchGemini()
+                    return
+                }
+                if (pkg != "com.android.systemui") {
+                    currentForegroundPkg = pkg
+                }
             }
-            return
         }
 
-        updateLeftEdgeVisibility()
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) {
+            inspectInteractiveWindows()
+            updateLeftEdgeVisibility()
+        }
+    }
+
+    private fun inspectInteractiveWindows() {
+        val winList = try {
+            windows
+        } catch (_: Throwable) {
+            null
+        } ?: return
+
+        var shadeOpen = false
+        var topAppPkg: String? = null
+        val screenH = resources.displayMetrics.heightPixels
+        val bounds = Rect()
+
+        for (w in winList) {
+            val root = try {
+                w.root
+            } catch (_: Throwable) {
+                null
+            }
+            val pkg = root?.packageName?.toString()
+            try {
+                w.getBoundsInScreen(bounds)
+            } catch (_: Throwable) {
+            }
+
+            if (pkg != null) {
+                // Detect Breeno even when opened as a floating non-activity overlay panel
+                if (Prefs.getBreenoToGemini(this) && BREENO_PACKAGES.contains(pkg)) {
+                    interceptBreenoAndLaunchGemini()
+                    return
+                }
+
+                if (pkg == "com.android.systemui" &&
+                    w.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    bounds.height() > screenH / 2
+                ) {
+                    shadeOpen = true
+                }
+
+                if (topAppPkg == null &&
+                    w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    pkg != packageName &&
+                    pkg != "com.android.systemui"
+                ) {
+                    topAppPkg = pkg
+                }
+            }
+        }
+
+        systemShadeExpanded = shadeOpen
+        if (!topAppPkg.isNullOrBlank()) {
+            currentForegroundPkg = topAppPkg
+        }
+    }
+
+    private fun interceptBreenoAndLaunchGemini() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBreenoRedirectMs <= 1_400L) return
+        lastBreenoRedirectMs = now
+
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({
+            GeminiLauncher.launch(this@EnhanceAccessibilityService)
+        }, 75L)
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -162,6 +236,31 @@ class EnhanceAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun refreshDefaultHomePkg() {
+        try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val ri = packageManager.resolveActivity(homeIntent, 0)
+            val pkg = ri?.activityInfo?.packageName
+            if (!pkg.isNullOrBlank() && pkg != "android") {
+                resolvedHomePkg = pkg
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun seedCurrentForegroundPackage() {
+        try {
+            val activePkg = rootInActiveWindow?.packageName?.toString()
+            if (!activePkg.isNullOrBlank() && activePkg != packageName) {
+                currentForegroundPkg = activePkg
+            } else {
+                currentForegroundPkg = resolvedHomePkg
+            }
+        } catch (_: Throwable) {
+            currentForegroundPkg = resolvedHomePkg
+        }
+    }
+
     private fun isPortrait(): Boolean =
         resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
@@ -172,8 +271,8 @@ class EnhanceAccessibilityService : AccessibilityService() {
             false
         }
 
-    private fun isStockLauncherForeground(): Boolean =
-        LAUNCHER_PACKAGES.contains(currentForegroundPkg)
+    private fun isHomeLauncherForeground(): Boolean =
+        currentForegroundPkg == resolvedHomePkg || LAUNCHER_PACKAGES.contains(currentForegroundPkg)
 
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
@@ -285,7 +384,6 @@ class EnhanceAccessibilityService : AccessibilityService() {
                     if (!triggeredCircle && !triggeredNav && (abs(dx) > slop || abs(dy) > slop)) {
                         handler.removeCallbacks(longPressTask)
                         if (dy < -swipeUpThreshold && abs(dy) > abs(dx)) {
-                            // User swiped up on the home gesture bar: schedule Recents if held, or Home on quick release
                             triggeredNav = true
                             handler.postDelayed(recentsHoldTask, 230L)
                         }
@@ -305,7 +403,6 @@ class EnhanceAccessibilityService : AccessibilityService() {
                                 performGlobalAction(GLOBAL_ACTION_HOME)
                             }
                         } else if (abs(dx) < slop && abs(dy) < slop && elapsed < 220L) {
-                            // Quick tap: temporarily pass touches through for 450ms so underlying UI can be tapped
                             temporarilyPassThroughBottomBar()
                         }
                     }
@@ -395,7 +492,7 @@ class EnhanceAccessibilityService : AccessibilityService() {
 
         val view = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            visibility = if (isStockLauncherForeground()) View.VISIBLE else View.GONE
+            visibility = if (isHomeLauncherForeground() && !systemShadeExpanded) View.VISIBLE else View.GONE
         }
 
         var downX = 0f
@@ -443,7 +540,8 @@ class EnhanceAccessibilityService : AccessibilityService() {
         val shouldShow = Prefs.getDiscoverSwipe(this) &&
             isPortrait() &&
             !isLocked() &&
-            isStockLauncherForeground()
+            !systemShadeExpanded &&
+            isHomeLauncherForeground()
         v.visibility = if (shouldShow) View.VISIBLE else View.GONE
     }
 

@@ -95,6 +95,7 @@ class LiveNotificationService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val key = sbn?.key ?: return
         val mirroredId = mirroredIds.remove(key) ?: return
+        CapsuleOverlayController.clearSuppression(mirroredId)
         FluidLiveNotifier.cancel(this, mirroredId)
     }
 

@@ -1,6 +1,7 @@
 package app.colorenhance.oneplus
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -20,9 +21,11 @@ import android.widget.Toast
  */
 object CircleToSearchTrigger {
     private const val DESCRIPTOR = "com.android.internal.app.IVoiceInteractionManagerService"
+    const val EXTRA_DELAY_MS = "extra_delay_ms"
 
-    fun launchRelay(ctx: Context) {
+    fun launchRelay(ctx: Context, delayMs: Long = 200L) {
         val i = Intent(ctx, CircleRelayActivity::class.java).apply {
+            putExtra(EXTRA_DELAY_MS, delayMs)
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION or
@@ -98,7 +101,6 @@ object CircleToSearchTrigger {
             Log.e(ColorEnhanceApp.TAG, "Omni invocation error", t)
         }
 
-        // Fallback: Open Google Lens / Search Assist if Google App is not set as default assistant yet
         return launchGoogleSearchFallback(ctx)
     }
 
@@ -136,13 +138,15 @@ class CircleRelayActivity : Activity() {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         }
+        val delayMs = intent?.getLongExtra(CircleToSearchTrigger.EXTRA_DELAY_MS, 200L)
+            ?.coerceIn(120L, 600L) ?: 200L
         val appCtx = applicationContext
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
         Handler(Looper.getMainLooper()).postDelayed({
             CircleToSearchTrigger.invokeOmniSession(appCtx)
-        }, 200L)
+        }, delayMs)
     }
 }
 
@@ -184,6 +188,25 @@ class CircleShortcutActivity : Activity() {
 class CircleQuickTileService : TileService() {
     override fun onClick() {
         super.onClick()
-        CircleToSearchTrigger.launchRelay(this)
+        val relayIntent = Intent(this, CircleRelayActivity::class.java).apply {
+            putExtra(CircleToSearchTrigger.EXTRA_DELAY_MS, 340L)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pi = PendingIntent.getActivity(
+                this,
+                7701,
+                relayIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            startActivityAndCollapse(pi)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(relayIntent)
+        }
     }
 }

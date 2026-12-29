@@ -15,24 +15,31 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
- * Renders a Fluid Cloud-inspired 120Hz Dynamic Capsule around the OnePlus 13T top-center punch-hole.
- * Uses Accessibility overlay context automatically when EnhanceAccessibilityService is running (no extra permission needed),
- * or falls back to TYPE_APPLICATION_OVERLAY if granted.
+ * Renders a Fluid Cloud-inspired 120Hz Dynamic Capsule positioned cleanly below the OnePlus 13T
+ * top-center punch-hole camera cutout (never obscured by the lens), with in-place text updates
+ * for ongoing notifications so progress updates never flicker.
  */
 object CapsuleOverlayController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentView: View? = null
+    private var currentTitleView: TextView? = null
+    private var currentSubView: TextView? = null
     private var currentWm: WindowManager? = null
     private var currentNotifId: Int = -1
     private var autoHideRunnable: Runnable? = null
+
+    // Tracks ongoing notifications manually dismissed by swiping up so 1s progress ticks don't re-pop them
+    private val suppressedOngoingIds = HashSet<Int>()
 
     fun showOtp(
         ctx: Context,
@@ -42,6 +49,7 @@ object CapsuleOverlayController {
         copyIntent: PendingIntent
     ) {
         mainHandler.post {
+            suppressedOngoingIds.remove(FluidLiveNotifier.OTP_NOTIFICATION_ID)
             showInternal(
                 appCtx = ctx.applicationContext,
                 notifId = FluidLiveNotifier.OTP_NOTIFICATION_ID,
@@ -67,6 +75,7 @@ object CapsuleOverlayController {
         holdMs: Long
     ) {
         mainHandler.post {
+            if (suppressedOngoingIds.contains(notifId)) return@post
             showInternal(
                 appCtx = ctx.applicationContext,
                 notifId = notifId,
@@ -79,6 +88,12 @@ object CapsuleOverlayController {
                 holdMs = holdMs,
                 isOtp = false
             )
+        }
+    }
+
+    fun clearSuppression(notifId: Int) {
+        mainHandler.post {
+            suppressedOngoingIds.remove(notifId)
         }
     }
 
@@ -102,6 +117,17 @@ object CapsuleOverlayController {
         holdMs: Long,
         isOtp: Boolean
     ) {
+        // In-place smooth text update if the exact same ongoing notification is already displayed
+        if (currentNotifId == notifId && currentView != null && !isOtp) {
+            currentTitleView?.text = title
+            currentSubView?.apply {
+                text = subtitle
+                visibility = if (subtitle.isNotBlank()) View.VISIBLE else View.GONE
+            }
+            scheduleAutoHide(holdMs)
+            return
+        }
+
         val accService = EnhanceAccessibilityService.instance
         val windowCtx: Context
         val windowType: Int
@@ -170,16 +196,15 @@ object CapsuleOverlayController {
         }
         textCol.addView(titleView)
 
-        if (subtitle.isNotBlank()) {
-            val subView = TextView(windowCtx).apply {
-                text = subtitle
-                setTextColor(Color.parseColor("#B8C0CC"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            }
-            textCol.addView(subView)
+        val subView = TextView(windowCtx).apply {
+            text = subtitle
+            setTextColor(Color.parseColor("#B8C0CC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = if (subtitle.isNotBlank()) View.VISIBLE else View.GONE
         }
+        textCol.addView(subView)
         root.addView(textCol)
 
         if (!actionLabel.isNullOrBlank() && actionClick != null) {
@@ -212,7 +237,6 @@ object CapsuleOverlayController {
             root.addView(actionBtn)
         }
 
-        // Swipe up to dismiss, tap card to trigger primaryClick
         var downY = 0f
         var moved = false
         root.setOnTouchListener { v, ev ->
@@ -234,6 +258,9 @@ object CapsuleOverlayController {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dy = ev.rawY - downY
                     if (dy < -dp(20f)) {
+                        if (!isOtp) {
+                            suppressedOngoingIds.add(notifId)
+                        }
                         FluidLiveNotifier.cancel(appCtx, notifId)
                         animateDismiss()
                     } else {
@@ -254,6 +281,7 @@ object CapsuleOverlayController {
 
         val screenWidth = windowCtx.resources.displayMetrics.widthPixels
         val targetWidth = (screenWidth - dp(28f)).coerceAtMost(dp(380f))
+        val safeTopY = computeCutoutSafeTopY(windowCtx, wm, dp(Prefs.getCapsuleOffsetDp(appCtx).toFloat()), dp(38f))
 
         val lp = WindowManager.LayoutParams(
             targetWidth,
@@ -264,7 +292,7 @@ object CapsuleOverlayController {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(10f)
+            y = safeTopY
         }
 
         try {
@@ -273,6 +301,8 @@ object CapsuleOverlayController {
             root.alpha = 0f
             wm.addView(root, lp)
             currentView = root
+            currentTitleView = titleView
+            currentSubView = subView
             currentWm = wm
             currentNotifId = notifId
 
@@ -280,18 +310,45 @@ object CapsuleOverlayController {
                 .scaleX(1f)
                 .scaleY(1f)
                 .alpha(1f)
-                .setDuration(260)
-                .setInterpolator(OvershootInterpolator(1.1f))
+                .setDuration(250)
+                .setInterpolator(OvershootInterpolator(1.08f))
                 .start()
 
-            val hide = Runnable { animateDismiss() }
-            autoHideRunnable = hide
-            mainHandler.postDelayed(hide, holdMs)
+            scheduleAutoHide(holdMs)
         } catch (_: Throwable) {
             currentView = null
+            currentTitleView = null
+            currentSubView = null
             currentWm = null
             currentNotifId = -1
         }
+    }
+
+    private fun computeCutoutSafeTopY(ctx: Context, wm: WindowManager, userOffsetPx: Int, minFallbackPx: Int): Int {
+        var insetTop = 0
+        try {
+            val metrics = wm.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.displayCutout() or WindowInsets.Type.statusBars()
+            )
+            insetTop = insets.top
+        } catch (_: Throwable) {
+        }
+        if (insetTop <= 0) {
+            val resId = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) {
+                insetTop = ctx.resources.getDimensionPixelSize(resId)
+            }
+        }
+        val base = max(insetTop, minFallbackPx)
+        return (base + userOffsetPx).coerceAtLeast(0)
+    }
+
+    private fun scheduleAutoHide(holdMs: Long) {
+        autoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        val hide = Runnable { animateDismiss() }
+        autoHideRunnable = hide
+        mainHandler.postDelayed(hide, holdMs)
     }
 
     private fun animateDismiss() {
@@ -314,6 +371,8 @@ object CapsuleOverlayController {
         val v = currentView
         val wm = currentWm
         currentView = null
+        currentTitleView = null
+        currentSubView = null
         currentWm = null
         currentNotifId = -1
         if (v != null && wm != null) {

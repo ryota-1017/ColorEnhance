@@ -61,6 +61,11 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16f), dp(48f), dp(16f), dp(36f))
         }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            v.setPadding(dp(16f), bars.top + dp(16f), dp(16f), bars.bottom + dp(28f))
+            insets
+        }
 
         // Hero Title Card
         val hero = UiComponents.card(this, p)
@@ -150,9 +155,21 @@ class MainActivity : AppCompatActivity() {
                 this,
                 p,
                 "パンチホール周辺カプセル表示（確実表示）",
-                "ColorOS側でカプセル昇格が制限される通知もインカメラ周辺に表示します",
+                "インカメラ穴を避けた直下の位置にカプセルを表示します",
                 Prefs.getCapsuleOverlayEnabled(this)
             ) { Prefs.setCapsuleOverlayEnabled(this, it) }
+        )
+        liveCard.addView(
+            UiComponents.sliderRow(
+                this,
+                p,
+                "カプセル縦位置の微調整（インカメラ下端基準）",
+                "dp",
+                -20,
+                48,
+                Prefs.getCapsuleOffsetDp(this),
+                step = 2
+            ) { Prefs.setCapsuleOffsetDp(this, it) }
         )
         liveCard.addView(
             UiComponents.switchRow(
@@ -250,6 +267,15 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
         circleCard.addView(zoneBtn)
+        circleCard.addView(
+            UiComponents.switchRow(
+                this,
+                p,
+                "ショートカットキー割当用アイコンをアプリ一覧に表示",
+                "OnePlus 13T の物理ショートカットキー（アプリ起動）に「かこって検索」「Gemini起動」を割り当てたいときにON",
+                isShortcutAliasesEnabled()
+            ) { setShortcutAliasesEnabled(it) }
+        )
         circleCard.addView(
             UiComponents.actionButton(this, p, "▶ かこって検索を今すぐテスト", filled = true) {
                 CircleToSearchTrigger.launchRelay(this)
@@ -556,6 +582,28 @@ class MainActivity : AppCompatActivity() {
         val cn = ComponentName(this, EnhanceAccessibilityService::class.java)
         return TextUtils.SimpleStringSplitter(':').apply { setString(flat) }.any {
             ComponentName.unflattenFromString(it) == cn
+        }
+    }
+
+    private fun isShortcutAliasesEnabled(): Boolean {
+        val state = packageManager.getComponentEnabledSetting(
+            ComponentName(this, "$packageName.CircleLauncherAlias")
+        )
+        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+    }
+
+    private fun setShortcutAliasesEnabled(enabled: Boolean) {
+        val newState = if (enabled) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        for (alias in listOf("$packageName.CircleLauncherAlias", "$packageName.GeminiLauncherAlias")) {
+            packageManager.setComponentEnabledSetting(
+                ComponentName(this, alias),
+                newState,
+                PackageManager.DONT_KILL_APP
+            )
         }
     }
 }

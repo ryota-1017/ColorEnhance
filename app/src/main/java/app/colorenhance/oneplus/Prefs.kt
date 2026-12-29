@@ -13,6 +13,7 @@ object Prefs {
     private const val KEY_OTP_ENABLED = "otp_enabled"
     private const val KEY_SMS_DIRECT = "sms_direct_enabled"
     private const val KEY_CAPSULE_OVERLAY = "capsule_overlay_enabled"
+    private const val KEY_CAPSULE_OFFSET_DP = "capsule_offset_dp"
     private const val KEY_CALL_NAV_LIVE = "call_nav_live_enabled"
     private const val KEY_LIVE_PACKAGES = "live_allowed_packages"
 
@@ -66,6 +67,11 @@ object Prefs {
     fun setCapsuleOverlayEnabled(ctx: Context, v: Boolean) {
         sp(ctx).edit().putBoolean(KEY_CAPSULE_OVERLAY, v).apply()
         notifyChanged(ctx)
+    }
+
+    fun getCapsuleOffsetDp(ctx: Context): Int = sp(ctx).getInt(KEY_CAPSULE_OFFSET_DP, 4).coerceIn(-20, 48)
+    fun setCapsuleOffsetDp(ctx: Context, dp: Int) {
+        sp(ctx).edit().putInt(KEY_CAPSULE_OFFSET_DP, dp.coerceIn(-20, 48)).apply()
     }
 
     fun getCallNavLiveEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CALL_NAV_LIVE, true)
