@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 通信権限（INTERNET）は一切取得せず、通知や確認コードは100%端末内のみで処理します -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
+    <application
+        android:name=".ColorEnhanceApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.ColorEnhance">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".AppPickerActivity"
+            android:exported="false"
+            android:label="ライブ通知の対象アプリ" />
+
+        <activity
+            android:name=".BatteryWizardActivity"
+            android:exported="false"
+            android:label="通知・電力の連続設定アシスタント" />
+
+        <!-- かこって検索リレー（透明・履歴なし） -->
+        <activity
+            android:name=".CircleRelayActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ColorEnhance.Relay" />
+
+        <!-- ショートカットキー（Plus Key）等からも直接割り当てられる公開エントリ -->
+        <activity
+            android:name=".CircleShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:icon="@drawable/ic_search_circle"
+            android:label="かこって検索（Color Enhance）"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ColorEnhance.Relay">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".GeminiShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:icon="@drawable/ic_sparkle_gemini"
+            android:label="Gemini起動（Color Enhance）"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ColorEnhance.Relay">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Google Discover スライドイン起動リレー -->
+        <activity
+            android:name=".DiscoverRelayActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ColorEnhance.Relay" />
+
+        <!-- 流体雲カプセルタップ時のトランポリン -->
+        <activity
+            android:name=".NotificationTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ColorEnhance.Relay" />
+
+        <!-- ① ライブ通知＆確認コード検知リスナー -->
+        <service
+            android:name=".LiveNotificationService"
+            android:exported="true"
+            android:label="@string/listener_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- ② かこって検索 / ③ Breeno→Gemini切替 / Discover右スワイプ / カプセル描画 -->
+        <service
+            android:name=".EnhanceAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
+
+        <!-- クイック設定パネル用「かこって検索」タイル -->
+        <service
+            android:name=".CircleQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_search_circle"
+            android:label="かこって検索"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- 確認コードワンタップコピー＆カプセル消去 -->
+        <receiver
+            android:name=".CodeCopyReceiver"
+            android:exported="false" />
+
+        <!-- Android 15〜17 の機密通知伏せ字制限を回避するSMSローカル直接解析 -->
+        <receiver
+            android:name=".SmsOtpReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+</manifest>
